@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>PPT 智能批量填字工具</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <style>
+        body { 
+            font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif; 
+            background-color: #f9fafb;
+            min-height: 100vh;
+        }
+
+        .loading-overlay {
+            background: rgba(255, 255, 255, 0.95);
+            z-index: 100;
+        }
+        
+        canvas { 
+            border: 1px solid #e5e7eb; 
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); 
+        }
+
+        /* 桌面端滚动条样式优化，但不再锁定body高度 */
+        @media (min-width: 1024px) {
+            ::-webkit-scrollbar { width: 8px; height: 8px; }
+            ::-webkit-scrollbar-track { background: #f1f1f1; }
+            ::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 4px; }
+            ::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+        }
+
+        .modal-enter { opacity: 0; transform: scale(0.95); }
+        .modal-enter-active { opacity: 1; transform: scale(1); transition: all 0.2s ease-out; }
+        .modal-leave { opacity: 0; transform: scale(0.95); transition: all 0.2s ease-in; }
+
+        /* 第二步：输入方式切换标签 */
+        .seg-tab { flex: 1; font-size: 0.75rem; padding: 0.5rem 0; border-radius: 0.375rem; font-weight: 500; transition: all 0.15s; }
+        @media (min-width: 768px) { .seg-tab { font-size: 0.875rem; } }
+        .seg-tab.active { background: #fff; color: #4f46e5; box-shadow: 0 1px 2px 0 rgba(0,0,0,0.05); }
+        .seg-tab:not(.active) { color: #6b7280; }
+        .seg-tab:not(.active):hover { color: #374151; }
+    </style>
+</head>
+
+<body class="flex flex-col text-gray-800">
+
+    <!-- Header -->
+    <!-- 桌面端设为 relative，随页面滚动而滚动，给侧边栏腾出全屏空间 -->
+    <header class="bg-white shadow-sm z-30 px-4 py-3 flex-none sticky top-0 lg:relative">
+        <div class="max-w-7xl mx-auto flex justify-between items-center">
+            <h1 class="text-lg md:text-xl font-bold text-gray-800 flex items-center gap-2 truncate">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-blue-600 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z" />
+                </svg>
+                <span class="truncate">PPT 智能批量填字</span>
+            </h1>
+            <div class="flex items-center gap-4">
+                <span id="ocrStatus" class="text-xs text-gray-400 flex items-center gap-1">
+                    <span class="w-2 h-2 rounded-full bg-yellow-400 animate-pulse"></span>
+                    引擎加载中...
+                </span>
+                <button onclick="resetApp()" class="text-xs md:text-sm text-red-500 hover:text-red-700 whitespace-nowrap">重置/清空</button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 flex flex-col lg:flex-row relative bg-gray-50">
+        
+        <!-- Sidebar -->
+        <!-- 桌面端优化：lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto -->
+        <div class="w-full lg:w-1/3 lg:min-w-[360px] bg-white border-b lg:border-b-0 lg:border-r border-gray-200 flex flex-col p-4 md:p-6 gap-5 shadow-sm z-20 flex-shrink-0 lg:sticky lg:top-0 lg:h-screen lg:overflow-y-auto">
+            
+            <!-- Step 1: PPT Template -->
+            <div class="space-y-3">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-base md:text-lg font-semibold text-gray-700 flex items-center gap-2">
+                        <span class="bg-blue-100 text-blue-800 text-xs font-bold px-2 py-0.5 rounded-full">1</span>
+                        PPT 模板
+                    </h2>
+                    <span id="pptStatus" class="text-xs px-2 py-1 rounded bg-gray-100 text-gray-500">未就绪</span>
+                </div>
+                
+                <div id="pptUploadArea" class="border-2 border-dashed border-blue-200 rounded-lg p-6 text-center hover:bg-blue-50 transition cursor-pointer relative bg-blue-50/30 active:bg-blue-100 group">
+                    <input type="file" id="pptInput" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10">
+                    <div class="text-blue-500 mb-2 group-hover:scale-110 transition-transform">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10 mx-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                        </svg>
+                    </div>
+                    <p class="text-sm text-gray-700 font-bold mb-1">📂 打开文件选择器导入 PPT</p>
+                    <div class="text-xs text-gray-500 leading-relaxed bg-white/60 p-2 rounded">
+                        <p class="mb-1">💡 <span class="text-blue-600 font-medium">微信/QQ文件导入技巧：</span></p>
+                        <p>请先在聊天中打开文件，点击右上角<span class="font-bold">“...”</span>选择<span class="font-bold">“另存为”</span>或<span class="font-bold">“保存到手机”</span>，然后在此处选择。</p>
+                    </div>
+                </div>
+                
+                <div id="pptInfo" class="hidden text-sm bg-green-50 p-3 rounded border border-green-100 text-green-800 flex justify-between items-center">
+                    <span>✅ 模板已加载</span>
+                    <button onclick="document.getElementById('pptInput').click()" class="text-xs text-green-600 underline">重新上传</button>
+                </div>
+            </div>
+
+            <!-- Step 2: 名单识别 -->
+            <div class="space-y-3">
+                <h2 class="text-base md:text-lg font-semibold text-gray-700 flex items-center gap-2">
+                    <span class="bg-indigo-100 text-indigo-800 text-xs font-bold px-2 py-0.5 rounded-full">2</span>
+                    名单识别
+                </h2>
+
+                <!-- 输入方式切换 -->
+                <div class="flex gap-1 bg-gray-100 p-1 rounded-lg">
+                    <button id="tabOcr" type="button" onclick="switchInputTab('ocr')" class="seg-tab active">📷 拍照/上传图片</button>
+                    <button id="tabManual" type="button" onclick="switchInputTab('manual')" class="seg-tab">✏️ 手动输入</button>
+                </div>
+
+                <!-- 方式一：拍照/上传 -->
+                <div id="panelOcr" class="space-y-3">
+                    <div class="border-2 border-dashed border-indigo-200 rounded-lg p-4 md:p-6 text-center hover:bg-indigo-50 transition cursor-pointer relative bg-indigo-50/30 active:bg-indigo-100">
+                        <input type="file" id="ocrInput" accept="image/*" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
+                        <div class="text-indigo-500 mb-2">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 mx-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                            </svg>
+                        </div>
+                        <p class="text-sm text-gray-600 font-medium">拍照/上传名单图片</p>
+                        <p class="text-[11px] text-indigo-500 mt-1 font-medium">📋 也可直接按 Ctrl + V 粘贴截图</p>
+                    </div>
+                </div>
+
+                <!-- 方式二：手动输入 -->
+                <div id="panelManual" class="hidden space-y-2">
+                    <textarea id="manualInput" class="w-full h-28 p-3 border border-indigo-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none resize-none shadow-inner" placeholder="每行输入一个营服"></textarea>
+                    <p class="text-[10px] text-gray-400 pl-1">💡 系统会自动补全“营服”后缀，无需重复输入。</p>
+                    <button type="button" onclick="applyManualInput()" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold py-2 rounded-lg transition active:scale-95">✅ 添加到名单</button>
+                </div>
+                
+                <div>
+                    <div class="flex justify-between items-center mb-1">
+                        <label class="text-xs text-gray-500">名单列表（可直接打字修改）:</label>
+                        <span id="lineCount" class="text-xs text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded">0 行</span>
+                    </div>
+                    <textarea id="textList" class="w-full h-28 p-3 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none resize-none shadow-inner" placeholder="每行一个名字，可直接打字输入/修改..."></textarea>
+                </div>
+            </div>
+
+            <!-- Step 3: Blessing Template -->
+            <div class="space-y-3">
+                <h2 class="text-base md:text-lg font-semibold text-gray-700 flex items-center gap-2">
+                    <span class="bg-purple-100 text-purple-800 text-xs font-bold px-2 py-0.5 rounded-full">3</span>
+                    祝福语模板
+                </h2>
+                <div>
+                    <textarea id="blessingTemplate" class="w-full h-20 p-3 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-purple-500 focus:outline-none resize-none shadow-inner" placeholder="输入模板...">恭喜XXX营服当日高套封闭[庆祝][庆祝][庆祝]</textarea>
+                    <p class="text-[10px] text-gray-400 mt-1 pl-1">👉 XXX 将替换为名字 (如列表有"营服"后缀会自动去重)</p>
+                </div>
+            </div>
+
+            <button id="generateBtn" disabled class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3.5 rounded-xl shadow-lg transition active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 mb-4 lg:mb-0">
+                🚀 开始批量生成 & 导出
+            </button>
+        </div>
+
+        <!-- Right Side: Preview & Results -->
+        <!-- 桌面端优化：移除固定高度和独立滚动条，让其自然延伸，使用浏览器主滚动条 -->
+        <div class="w-full lg:flex-1 bg-gray-50 p-4 md:p-8 flex flex-col items-center pb-20">
+            
+            <!-- Canvas Container -->
+            <div class="w-full max-w-2xl mb-8">
+                <h3 class="text-center text-gray-400 mb-2 text-xs uppercase tracking-widest font-semibold">实时预览</h3>
+                <div id="canvasWrapper" class="w-full relative flex justify-center bg-transparent">
+                    <div class="canvas-container shadow-2xl border-[3px] border-white rounded-lg overflow-hidden bg-white">
+                        <canvas id="previewCanvas"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Results Section -->
+            <div id="resultsArea" class="w-full max-w-5xl hidden flex flex-col gap-8">
+                
+                <!-- 1. Images Grid -->
+                <div class="bg-white p-4 md:p-6 rounded-xl shadow-sm border border-gray-200">
+                    <div class="flex justify-between items-center border-b border-gray-100 pb-3 mb-4">
+                        <h3 class="text-base md:text-lg font-bold text-gray-800 flex items-center gap-2">
+                            🖼️ 图片结果
+                        </h3>
+                        <div class="flex gap-2">
+                             <button onclick="downloadAll()" class="text-xs md:text-sm bg-green-600 text-white px-3 py-1.5 rounded-lg hover:bg-green-700 transition flex items-center gap-1 shadow-sm">
+                                <span>📥 下载全部(ZIP)</span>
+                            </button>
+                        </div>
+                    </div>
+                    <p class="text-xs text-gray-400 mb-3 flex items-center gap-1">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        点击图片可查看大图，长按大图可保存到相册
+                    </p>
+                    <div id="gallery" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 md:gap-4">
+                        <!-- Images will be injected here -->
+                    </div>
+                </div>
+
+                <!-- 2. Blessing Text -->
+                <div class="bg-white p-4 md:p-6 rounded-xl shadow-sm border border-gray-200">
+                    <div class="flex justify-between items-center border-b border-gray-100 pb-3 mb-4">
+                        <h3 class="text-base md:text-lg font-bold text-gray-800 flex items-center gap-2">
+                            📝 祝福语
+                        </h3>
+                        <button onclick="copyBlessingText()" class="text-xs md:text-sm bg-indigo-600 text-white px-3 py-1.5 rounded-lg hover:bg-indigo-700 transition flex items-center gap-1 shadow-sm">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3" />
+                            </svg>
+                            <span>复制全部</span>
+                        </button>
+                    </div>
+                    <textarea id="blessingText" class="w-full h-40 p-3 border border-gray-200 rounded-lg bg-gray-50 text-gray-600 text-sm focus:outline-none" readonly></textarea>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-gray-50 border-t border-gray-200 py-4 text-center text-xs text-gray-400 flex-none z-30">
+        制作：by xhong &nbsp;&nbsp; 联系邮箱：zhouxhong@qq.com
+    </footer>
+
+    <!-- Fullscreen Image Modal -->
+    <div id="imageModal" class="fixed inset-0 z-[60] hidden flex flex-col items-center justify-center bg-black/90 backdrop-blur-sm transition-opacity opacity-0" onclick="closeImageModal()">
+        <button class="absolute top-4 right-4 text-white/80 hover:text-white p-2 z-[70]">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+        </button>
+        <div class="w-full h-full flex items-center justify-center p-4 overflow-hidden" onclick="event.stopPropagation()">
+            <img id="modalImage" src="" class="max-w-full max-h-full object-contain rounded shadow-2xl select-none" alt="Preview">
+        </div>
+        <p class="absolute bottom-8 text-white/70 text-sm pointer-events-none">长按图片可保存到相册 / 点击背景关闭</p>
+    </div>
+
+    <!-- Global Loader -->
+    <div id="loader" class="fixed inset-0 loading-overlay flex flex-col items-center justify-center hidden">
+        <div class="animate-spin rounded-full h-10 w-10 md:h-12 md:w-12 border-4 border-gray-200 border-t-blue-600 mb-4"></div>
+        <p id="loaderText" class="text-gray-700 font-medium text-sm md:text-base">正在处理...</p>
+    </div>
+
+    <!-- Scripts -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/localforage/1.10.0/localforage.min.js"></script>
+
+    <script>
+        const TARGET_TEXT = "营服名称";
+        
+        let fabricCanvas = null;
+        let pptData = { bgImage: null, width: 1280, height: 720, textBox: null };
+        let generatedImages = [];
+        
+        // --- OCR 引擎：本地 Tesseract（最初版本）---
+        let ocrWorker = null;
+        let isOcrReady = false;
+
+        window.onload = async () => {
+            if (typeof fabric === 'undefined') {
+                alert("组件加载失败，请刷新页面。");
+                return;
+            }
+            
+            initCanvas();
+            await checkStoredPPT();
+            setupEventListeners();
+            
+            adjustPreviewScale();
+            window.addEventListener('resize', () => {
+                requestAnimationFrame(adjustPreviewScale);
+            });
+
+            // 后台预热 OCR 引擎
+            initOcrEngine();
+        };
+
+        // ==================== 本地 OCR（Tesseract，最初版本）====================
+        async function initOcrEngine() {
+            try {
+                // chi_sim 默认模型 + 单行分段模式（PSM6）：对逐行名单更稳
+                ocrWorker = await Tesseract.createWorker('chi_sim');
+                await ocrWorker.setParameters({
+                    tessedit_pageseg_mode: Tesseract.PSM.SINGLE_BLOCK
+                });
+                isOcrReady = true;
+
+                const statusEl = document.getElementById('ocrStatus');
+                statusEl.innerHTML = '<span class="w-2 h-2 rounded-full bg-green-400"></span> 引擎就绪';
+                statusEl.className = "text-xs text-green-600 flex items-center gap-1";
+                console.log("OCR Engine Ready (default)");
+            } catch (error) {
+                console.error("OCR Init Failed", error);
+                document.getElementById('ocrStatus').innerText = "引擎初始化失败";
+            }
+        }
+
+        function initCanvas() {
+            try {
+                fabricCanvas = new fabric.Canvas('previewCanvas', {
+                    enableRetinaScaling: true,
+                    selection: false
+                });
+            } catch (error) { console.error("Canvas Init Error:", error); }
+        }
+
+        function adjustPreviewScale() {
+            if (!pptData.bgImage) return;
+            const container = document.getElementById('canvasWrapper');
+            const canvasContainerEl = document.querySelector('.canvas-container');
+            if (!container || !canvasContainerEl) return;
+            const availableWidth = container.clientWidth;
+            let scale = availableWidth / pptData.width;
+            if (scale > 1) scale = 1; 
+            canvasContainerEl.style.transformOrigin = 'top left';
+            canvasContainerEl.style.transform = `scale(${scale})`;
+            container.style.height = `${pptData.height * scale}px`;
+        }
+
+        function showLoader(show, text = "处理中...") {
+            const el = document.getElementById('loader');
+            const txt = document.getElementById('loaderText');
+            if (show) {
+                txt.innerText = text;
+                el.classList.remove('hidden');
+            } else {
+                el.classList.add('hidden');
+            }
+        }
+
+        // --- OCR Logic：上传 / 粘贴共用同一入口 ---
+        async function handleOCRUpload(e) {
+            const file = e.target.files[0];
+            e.target.value = ''; // 先清空，便于重复选择同一张图
+            if (file) await processOCRImage(file);
+        }
+
+        // 全局粘贴监听：仅在“拍照/上传”标签页、且剪贴板里确实是图片时才拦截
+        function handlePaste(e) {
+            if (document.getElementById('panelOcr').classList.contains('hidden')) return;
+            const items = (e.clipboardData && e.clipboardData.items) || [];
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                if (item.kind === 'file' && item.type && item.type.indexOf('image') === 0) {
+                    const file = item.getAsFile();
+                    if (file) {
+                        e.preventDefault();
+                        processOCRImage(file);
+                    }
+                    break;
+                }
+            }
+        }
+
+        async function processOCRImage(file) {
+            if (!file.type || file.type.indexOf('image') !== 0) {
+                alert("请粘贴或上传图片文件。");
+                return;
+            }
+
+            // 等待引擎就绪（首次加载较慢，简单轮询等待）
+            if (!isOcrReady) {
+                showLoader(true, "正在启动识别引擎...");
+                while (!isOcrReady) {
+                    await new Promise(r => setTimeout(r, 500));
+                    if (!ocrWorker && !isOcrReady) await initOcrEngine();
+                }
+            }
+
+            showLoader(true, "正在智能识别...");
+
+            try {
+                // 最初的处理方式：缩放到最大 2000px，直接识别
+                const resizedImage = await resizeImageForOCR(file);
+                const ret = await ocrWorker.recognize(resizedImage);
+                // 先用自定义规则纠正错字，再统一规范化（补“营服”后缀）
+                const corrected = applyCorrections(ret.data.text);
+                const lines = normalizeNameList(corrected);
+
+                document.getElementById('textList').value = lines.join('\n');
+                updateLineCount();
+
+                if (lines.length > 0) renderPreview(lines[0]);
+
+            } catch (err) {
+                console.error(err);
+                alert("OCR 识别失败: " + err.message);
+                isOcrReady = false;
+                initOcrEngine();
+            } finally {
+                showLoader(false);
+            }
+        }
+
+        // 图片预处理：实测最优方案（针对名单截图）
+        // 真图实测：162px窄图直接识别 6/8；放大约3倍+灰度 7/8（最佳）。
+        // 关键：旧逻辑"只缩不放"对窄图无效，162px小图直接喂给引擎导致识别差。
+        function resizeImageForOCR(file) {
+            return new Promise((resolve) => {
+                const img = new Image();
+                img.onload = () => {
+                    let width = img.width;
+                    let height = img.height;
+
+                    // 目标：把宽度归一到约 500px（窄图放大、大图缩小），这是实测中文名单的最佳区间
+                    const TARGET = 500;
+                    const scale = TARGET / width;
+                    width = TARGET;
+                    height = Math.round(height * scale);
+
+                    const canvas = document.createElement('canvas');
+                    canvas.width = width;
+                    canvas.height = height;
+                    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                    ctx.imageSmoothingEnabled = true;
+                    ctx.imageSmoothingQuality = 'high';
+                    ctx.drawImage(img, 0, 0, width, height);
+
+                    // 灰度化：实测对这类白底黑字名单有稳定提升
+                    try {
+                        const imageData = ctx.getImageData(0, 0, width, height);
+                        const d = imageData.data;
+                        for (let i = 0; i < d.length; i += 4) {
+                            const g = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) | 0;
+                            d[i] = d[i + 1] = d[i + 2] = g;
+                        }
+                        ctx.putImageData(imageData, 0, 0);
+                    } catch (e) {
+                        // 读取像素失败（如跨域）时用原图，不影响流程
+                        console.warn('灰度化跳过:', e);
+                    }
+
+                    resolve(canvas.toDataURL('image/png'));
+                };
+                img.onerror = () => resolve(null);
+                img.src = URL.createObjectURL(file);
+            });
+        }
+
+        function updateLineCount() {
+            const txt = document.getElementById('textList').value;
+            const count = txt.split('\n').filter(l => l.trim()).length;
+            document.getElementById('lineCount').innerText = `${count} 行`;
+            document.getElementById('generateBtn').disabled = count === 0 || !pptData.bgImage;
+        }
+
+        // --- 第二步：输入方式切换（拍照上传 / 手动输入）---
+        function switchInputTab(tab) {
+            const isOcr = tab === 'ocr';
+            document.getElementById('panelOcr').classList.toggle('hidden', !isOcr);
+            document.getElementById('panelManual').classList.toggle('hidden', isOcr);
+            document.getElementById('tabOcr').classList.toggle('active', isOcr);
+            document.getElementById('tabManual').classList.toggle('active', !isOcr);
+
+            // 切到手动输入时，若手动框为空但名单已有内容，则预填名字（去掉营服后缀）方便修正 OCR 错字
+            if (!isOcr) {
+                const manual = document.getElementById('manualInput');
+                const currentList = document.getElementById('textList').value;
+                if (!manual.value.trim() && currentList.trim()) {
+                    manual.value = currentList.split('\n')
+                        .map(l => l.replace(/营服$/, '').trim())
+                        .filter(l => l.length > 0)
+                        .join('\n');
+                }
+            }
+        }
+
+        // 将手动输入的名字按 OCR 同样的规则规范化后写入名单：
+        // 去空白 -> 过滤空行 -> 去重“营服”后缀并统一补“营服”
+        function applyManualInput() {
+            const raw = document.getElementById('manualInput').value;
+            const lines = normalizeNameList(raw);
+
+            if (lines.length === 0) {
+                alert('请先输入名单，每行一个名字。');
+                return;
+            }
+
+            document.getElementById('textList').value = lines.join('\n');
+            updateLineCount();
+            if (pptData.bgImage) renderPreview(lines[0]);
+        }
+
+        function normalizeNameList(raw) {
+            return raw.split('\n')
+                .map(l => l.replace(/\s+/g, '').trim())
+                .filter(l => l.length > 0)
+                .map(l => l.replace(/营服$/, '') + '营服');
+        }
+
+        // ===== 内置标准名单 + 自动纠错 =====
+        // 识别结果会自动匹配到最接近的标准名称，纠正 OCR 错字（如"功湖"→"荔湖"、"番昌"→"番禺"）。
+        const CANONICAL_NAMES = [
+            '天河元岗社区','天河粤垦社区','天河汇景社区','天河天府社区','天河科韵社区','天河石牌社区','天河龙口社区','天河花城社区','天河马场社区','天河体育中心社区','天河员村社区',
+            '番禺东城社区','番禺西丽社区','番禺祈福社区','番禺南站社区','番禺华南社区','番禺洛浦社区','番禺大石社区','番禺南浦社区','番禺桥南社区','番禺广场社区','番禺沙头社区','番禺长隆社区','番禺石楼社区','番禺亚运城社区',
+            '白云同和社区','白云永平社区','白云同德社区','白云石井社区','白云黄石社区','白云景泰社区','白云三元里社区','白云棠景社区',
+            '越秀大沙头社区','越秀农林社区','越秀水荫路社区','越秀洪桥社区','越秀淘金社区','越秀中山一社区','越秀较场西社区','越秀五羊社区','越秀解放路社区','越秀中山五社区',
+            '海珠江南西社区','海珠滨江西社区','海珠工业中社区','海珠宝岗社区','海珠晓港社区','海珠江燕社区','海珠东晓社区','海珠江湾社区','海珠海联社区','海珠新港西社区','海珠滨江社区','海珠新港中社区','海珠新港东社区','海珠南洲社区',
+            '荔湾荔枝湾社区','荔湾彩虹社区','荔湾人民路社区','荔湾沿江社区','荔湾站前社区','荔湾桃园社区','荔湾双桥社区','荔湾金沙社区','荔湾花地社区','荔湾大冲口社区','荔湾广钢社区',
+            '黄埔车陂联和社区','黄埔东圃社区','黄埔西部社区','黄埔东部社区','黄埔萝岗北部社区','黄埔萝岗南部社区','黄埔知识城社区',
+            '增城永宁社区','增城凤凰城社区','增城永宁中社区','增城新塘社区','增城新塘东社区','增城荔城社区','增城荔城东社区','增城荔湖社区','增城朱村社区',
+            '花都花城','花都新华','花都秀全','花都曙光','花都建设北',
+            '南沙进港社区','南沙港前社区','明珠湾社区',
+            '从化街口','从化江埔河东南','从化江埔河东北'
+        ];
+
+        // 编辑距离（Levenshtein）
+        function levenshtein(a, b) {
+            const m = a.length, n = b.length;
+            let dp = Array.from({ length: n + 1 }, (_, i) => i);
+            for (let i = 1; i <= m; i++) {
+                let prev = dp[0];
+                dp[0] = i;
+                for (let j = 1; j <= n; j++) {
+                    const tmp = dp[j];
+                    dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+                    prev = tmp;
+                }
+            }
+            return dp[n];
+        }
+
+        // 把一行识别结果纠正为最接近的标准名称。
+        // 阈值 0.6：实测能纠正 1~2 个错字，且不会误改本来正确的名字。
+        function correctToCanonical(line, threshold = 0.6) {
+            const s = String(line).replace(/\s+/g, '').trim();
+            if (!s) return s;
+            if (CANONICAL_NAMES.includes(s)) return s; // 完全一致，直接返回
+            let best = s, bestSim = 0;
+            for (const name of CANONICAL_NAMES) {
+                const sim = 1 - levenshtein(s, name) / Math.max(s.length, name.length);
+                if (sim > bestSim) { bestSim = sim; best = name; }
+            }
+            return bestSim >= threshold ? best : s; // 不够相似就保留原样，避免误改
+        }
+
+        // 对整个识别文本逐行自动纠正
+        function applyCorrections(raw) {
+            return String(raw).split('\n')
+                .map(l => l.replace(/\s+/g, '').trim())
+                .filter(l => l.length > 0)
+                // 注意：必须包一层！直接写 .map(correctToCanonical) 会把 index 当第二个参数
+                // 传给 threshold，导致除第0行外全部纠正失效（threshold被覆盖成1,2,3...）。
+                .map(l => correctToCanonical(l))
+                .join('\n');
+        }
+
+        // --- Optimized PPT Upload ---
+        async function handlePPTUpload(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            showLoader(true, "正在极速解析 PPT...");
+
+            try {
+                const zip = await JSZip.loadAsync(file);
+                
+                let slideXmlStr = "";
+                try {
+                    slideXmlStr = await zip.file("ppt/slides/slide1.xml").async("string");
+                } catch(e) {
+                     throw new Error("无法读取幻灯片，请确保是有效的 PPTX 文件。");
+                }
+
+                const parser = new DOMParser();
+                const xmlDoc = parser.parseFromString(slideXmlStr, "text/xml");
+                
+                // Find Text
+                const allElements = xmlDoc.getElementsByTagName("*");
+                let targetShape = null;
+                let debugFoundTexts = [];
+
+                for (let i = 0; i < allElements.length; i++) {
+                    const el = allElements[i];
+                    if (el.localName === "p" && (el.prefix === "a" || el.namespaceURI?.includes("drawingml"))) {
+                        const runTexts = [];
+                        const textNodes = el.getElementsByTagName("*");
+                        for(let k=0; k<textNodes.length; k++) {
+                            if(textNodes[k].localName === "t") runTexts.push(textNodes[k].textContent);
+                        }
+                        const fullText = runTexts.length > 0 ? runTexts.join("") : el.textContent;
+                        const normalizedText = fullText.replace(/\s+/g, "");
+                        
+                        if (normalizedText && debugFoundTexts.length < 5) debugFoundTexts.push(normalizedText);
+
+                        if (normalizedText.includes(TARGET_TEXT)) {
+                            let node = el;
+                            while (node && node.parentNode) {
+                                if (node.localName === "sp" && (node.prefix === "p" || node.namespaceURI?.includes("presentationml"))) {
+                                    targetShape = node;
+                                    break;
+                                }
+                                node = node.parentNode;
+                            }
+                            if (targetShape) break;
+                        }
+                    }
+                }
+
+                if (!targetShape) {
+                     throw new Error(`首页未找到“${TARGET_TEXT}”。已识别到: ${debugFoundTexts.join(", ")}`);
+                }
+
+                const getChild = (parent, localName) => {
+                    if(!parent) return null;
+                    for(let i=0; i<parent.children.length; i++) {
+                        if(parent.children[i].localName === localName) return parent.children[i];
+                    }
+                    return null;
+                };
+
+                const spPr = getChild(targetShape, "spPr");
+                const xfrm = getChild(spPr, "xfrm");
+                const off = getChild(xfrm, "off");
+                const ext = getChild(xfrm, "ext");
+
+                if (!off || !ext) throw new Error("无法读取文本框坐标。");
+
+                const emuX = parseInt(off.getAttribute("x"));
+                const emuY = parseInt(off.getAttribute("y"));
+                const emuW = parseInt(ext.getAttribute("cx"));
+                const emuH = parseInt(ext.getAttribute("cy"));
+
+                const presentationXml = await zip.file("ppt/presentation.xml").async("string");
+                const presDoc = parser.parseFromString(presentationXml, "text/xml");
+                let sldSz = null;
+                const sldSzTags = presDoc.getElementsByTagName("*");
+                for(let i=0; i<sldSzTags.length; i++){
+                    if(sldSzTags[i].localName === "sldSz") { sldSz = sldSzTags[i]; break; }
+                }
+
+                const scaleFactor = 96 / 914400; 
+                const canvasW = parseInt(sldSz.getAttribute("cx")) * scaleFactor;
+                const canvasH = parseInt(sldSz.getAttribute("cy")) * scaleFactor;
+
+                // Simple Font Extraction
+                let fontSize = 18;
+                let color = "#000000";
+                try {
+                    const textBody = getChild(targetShape, "txBody");
+                    const p = getChild(textBody, "p");
+                    const runs = p.getElementsByTagName("*");
+                    for(let i=0; i<runs.length; i++) {
+                        if(runs[i].localName === "rPr") {
+                            const sz = runs[i].getAttribute("sz");
+                            if(sz) fontSize = parseInt(sz) / 100;
+                            const solidFill = getChild(runs[i], "solidFill");
+                            if(solidFill) {
+                                const srgbClr = getChild(solidFill, "srgbClr");
+                                if(srgbClr) color = "#" + srgbClr.getAttribute("val");
+                            }
+                            if(sz) break; 
+                        }
+                    }
+                } catch(err) {}
+
+                // Efficient Background Extraction
+                let bgBase64 = null;
+                const mediaFolder = zip.folder("ppt/media");
+                let maxUserInfo = { name: "", size: 0 };
+                
+                // First pass: only read metadata (fast)
+                if (mediaFolder) {
+                    mediaFolder.forEach((relativePath, file) => {
+                        if (relativePath.match(/\.(jpeg|jpg|png)$/i)) {
+                            if (file._data.uncompressedSize > maxUserInfo.size) {
+                                maxUserInfo = { name: relativePath, size: file._data.uncompressedSize };
+                            }
+                        }
+                    });
+                    // Second pass: only read the single winner file (slow but necessary)
+                    if (maxUserInfo.name) {
+                        bgBase64 = await mediaFolder.file(maxUserInfo.name).async("base64");
+                        const ext = maxUserInfo.name.split('.').pop();
+                        bgBase64 = `data:image/${ext};base64,${bgBase64}`;
+                    }
+                }
+
+                if (!bgBase64) {
+                     try {
+                        const thumb = await zip.file("docProps/thumbnail.jpeg").async("base64");
+                        bgBase64 = "data:image/jpeg;base64," + thumb;
+                     } catch(e) { throw new Error("无法提取背景图。"); }
+                }
+
+                pptData = {
+                    width: canvasW,
+                    height: canvasH,
+                    bgImage: bgBase64,
+                    textBox: {
+                        x: emuX * scaleFactor,
+                        y: emuY * scaleFactor,
+                        w: emuW * scaleFactor,
+                        h: emuH * scaleFactor,
+                        fontSize: fontSize * 1.33,
+                        color: color
+                    }
+                };
+
+                await savePPTData();
+                updatePPTStatus(true);
+                renderPreview(TARGET_TEXT);
+
+            } catch (err) {
+                console.error(err);
+                alert("解析失败: " + err.message);
+                updatePPTStatus(false, "解析失败");
+            } finally {
+                showLoader(false);
+                e.target.value = '';
+            }
+        }
+        
+        // --- Rendering Logic (Restored) ---
+        function renderPreview(text) {
+            if (!pptData.bgImage) return;
+
+            fabricCanvas.setWidth(pptData.width);
+            fabricCanvas.setHeight(pptData.height);
+            
+            fabric.Image.fromURL(pptData.bgImage, (img) => {
+                img.scaleToWidth(pptData.width);
+                img.scaleToHeight(pptData.height);
+                fabricCanvas.setBackgroundImage(img, fabricCanvas.renderAll.bind(fabricCanvas));
+                
+                fabricCanvas.clear();
+                fabricCanvas.setBackgroundImage(img, fabricCanvas.renderAll.bind(fabricCanvas));
+
+                const tb = pptData.textBox;
+                if (tb) {
+                    // 优化：使用 fabric.Text 确保单行，设置基准点为框中心
+                    const textObj = new fabric.Text(text, {
+                        left: tb.x + tb.w / 2,
+                        top: tb.y + tb.h / 2,
+                        fontSize: tb.fontSize,
+                        fill: tb.color,
+                        fontFamily: 'SimHei, STHeiti, sans-serif',
+                        originX: 'center',
+                        originY: 'center',
+                        editable: false
+                    });
+                    
+                    // 智能排版逻辑
+                    const maxWidth = tb.w * 0.95; // 留出 5% 的安全边距
+                    if (textObj.width > maxWidth) {
+                        // 1. 如果名字过长，自动缩小字号适配宽度
+                        const scale = maxWidth / textObj.width;
+                        textObj.set('fontSize', Math.floor(tb.fontSize * scale));
+                    } else if (text.length <= 5) {
+                        // 2. 如果名字较短，自动增加字间距使其更美观
+                        textObj.set('charSpacing', 200); 
+                    }
+                    
+                    fabricCanvas.add(textObj);
+                }
+                fabricCanvas.renderAll();
+                adjustPreviewScale();
+            });
+        }
+
+        // --- Common Logic ---
+        function updatePPTStatus(isReady, msg) {
+            const statusEl = document.getElementById('pptStatus');
+            const infoEl = document.getElementById('pptInfo');
+            const btn = document.getElementById('generateBtn');
+
+            if (isReady) {
+                statusEl.innerText = "已就绪";
+                statusEl.className = "text-xs px-2 py-1 rounded bg-green-100 text-green-700";
+                infoEl.classList.remove('hidden');
+                document.getElementById('pptUploadArea').classList.add('hidden');
+                if (pptData.textBox) btn.disabled = false;
+            } else {
+                statusEl.innerText = msg || "错误";
+                statusEl.className = "text-xs px-2 py-1 rounded bg-red-100 text-red-700";
+            }
+        }
+
+        async function checkStoredPPT() {
+            try {
+                const stored = await localforage.getItem('pptTemplateData');
+                if (stored) {
+                    pptData = stored;
+                    updatePPTStatus(true, "已恢复上次模板");
+                    renderPreview(TARGET_TEXT); 
+                }
+            } catch (e) { console.error(e); }
+        }
+
+        async function savePPTData() { await localforage.setItem('pptTemplateData', pptData); }
+
+        async function resetApp() {
+            if(confirm("确定要清除存储的模板和数据吗？")){
+                await localforage.clear();
+                location.reload();
+            }
+        }
+
+        function setupEventListeners() {
+            document.getElementById('pptInput').addEventListener('change', handlePPTUpload);
+            document.getElementById('ocrInput').addEventListener('change', handleOCRUpload);
+            document.getElementById('textList').addEventListener('input', updateLineCount);
+            document.getElementById('generateBtn').addEventListener('click', startBatchGeneration);
+            document.addEventListener('paste', handlePaste);
+            document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeImageModal(); });
+        }
+
+        // --- Modals ---
+        function openImageModal(src) {
+            const modal = document.getElementById('imageModal');
+            document.getElementById('modalImage').src = src;
+            modal.classList.remove('hidden');
+            setTimeout(() => modal.classList.remove('opacity-0'), 10);
+        }
+
+        function closeImageModal() {
+            const modal = document.getElementById('imageModal');
+            modal.classList.add('opacity-0');
+            setTimeout(() => {
+                modal.classList.add('hidden');
+                document.getElementById('modalImage').src = "";
+            }, 300);
+        }
+
+        // --- Batch Gen ---
+        async function startBatchGeneration() {
+            const txt = document.getElementById('textList').value;
+            const lines = txt.split('\n').filter(l => l.trim());
+            if (lines.length === 0) return;
+            
+            showLoader(true, "正在生成高清图片...");
+            generatedImages = [];
+            document.getElementById('gallery').innerHTML = '';
+            document.getElementById('resultsArea').classList.remove('hidden');
+            
+            let blessingTemplate = document.getElementById('blessingTemplate').value;
+            if (!blessingTemplate || blessingTemplate.trim() === '') blessingTemplate = "恭喜XXX营服当日高套封闭[庆祝][庆祝][庆祝]";
+            
+            const blessingLines = lines.map(line => {
+                const cleanName = line.replace(/营服$/, '');
+                return blessingTemplate.replace(/XXX/g, cleanName);
+            });
+            document.getElementById('blessingText').value = blessingLines.join('\n');
+
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                const objs = fabricCanvas.getObjects();
+                const textObj = objs.find(o => o.type === 'text' || o.type === 'textbox');
+                
+                if (textObj && pptData.textBox) {
+                    const tb = pptData.textBox;
+                    // 生成新词前，先重置为默认字体大小和间距
+                    textObj.set({
+                        text: line,
+                        fontSize: tb.fontSize,
+                        charSpacing: 0
+                    });
+                    
+                    // 重新计算并应用智能排版
+                    const maxWidth = tb.w * 0.95;
+                    if (textObj.width > maxWidth) {
+                        const scale = maxWidth / textObj.width;
+                        textObj.set('fontSize', Math.floor(tb.fontSize * scale));
+                    } else if (line.length <= 5) {
+                        textObj.set('charSpacing', 200);
+                    }
+                    
+                    fabricCanvas.renderAll();
+                } else {
+                    renderPreview(line);
+                }
+
+                await new Promise(r => setTimeout(r, 20)); // Minimal delay
+
+                const dataUrl = fabricCanvas.toDataURL({ format: 'png', quality: 1, multiplier: 3 });
+                generatedImages.push({ name: `${line}.png`, data: dataUrl });
+
+                const imgCard = document.createElement('div');
+                imgCard.className = "group relative aspect-video bg-gray-100 rounded-lg overflow-hidden border cursor-pointer shadow-sm active:scale-95 transition-transform duration-100";
+                imgCard.onclick = () => openImageModal(dataUrl);
+                imgCard.innerHTML = `
+                    <img src="${dataUrl}" class="w-full h-full object-cover pointer-events-none lg:pointer-events-auto">
+                    <div class="absolute inset-0 bg-black/50 opacity-0 lg:group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-bold p-2 text-center pointer-events-none">
+                        点击查看 / 长按保存
+                    </div>
+                    <div class="lg:hidden absolute bottom-0 left-0 right-0 bg-black/40 text-white text-[10px] text-center py-1 truncate px-1">
+                        ${line}
+                    </div>
+                `;
+                document.getElementById('gallery').appendChild(imgCard);
+            }
+
+            showLoader(false);
+            if (window.innerWidth < 1024) document.getElementById('resultsArea').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        async function downloadAll() {
+            if (generatedImages.length === 0) return;
+            showLoader(true, "正在打包下载...");
+            const zip = new JSZip();
+            const folder = zip.folder("generated_ppts");
+            generatedImages.forEach(img => {
+                const base64Data = img.data.split(',')[1];
+                folder.file(img.name, base64Data, { base64: true });
+            });
+            const content = await zip.generateAsync({ type: "blob" });
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(content);
+            a.download = "PPT_Batch_Images.zip";
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            showLoader(false);
+        }
+
+        function copyBlessingText() {
+            const el = document.getElementById('blessingText');
+            if(!el.value) return;
+            el.select();
+            el.setSelectionRange(0, 99999);
+            navigator.clipboard.writeText(el.value).then(() => alert("复制成功！")).catch(() => {
+                document.execCommand('copy');
+                alert("复制成功！");
+            });
+        }
+    </script>
+</body>
+</html>
